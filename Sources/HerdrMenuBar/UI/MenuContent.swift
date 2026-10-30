@@ -18,14 +18,33 @@ struct MenuContent: View {
             agentArea
         }
         .frame(width: Self.panelWidth)
-        .onChange(of: monitor.agents.count) { _, _ in Self.schedulePanelResize() }
-        .onChange(of: monitor.isConnected) { _, _ in Self.schedulePanelResize() }
+        .background(
+            // MenuBarExtra's hosting view reports a zero fittingSize, so the
+            // panel height is measured here and stored for MenuPanel.refit.
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { MenuPanel.measuredContentHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { _, height in
+                        MenuPanel.measuredContentHeight = height
+                    }
+            }
+        )
+        .onAppear { Self.schedulePanelResize() }
+        // Every @Published change on the monitor; the panel resize cannot rely
+        // on onChange in MenuBarExtra's hosting context.
+        .onReceive(monitor.objectWillChange) { _ in Self.schedulePanelResize() }
     }
 
     /// Runs after SwiftUI commits the new layout, or the fitting size read in
     /// MenuPanel still reflects the previous content.
     private static func schedulePanelResize() {
-        DispatchQueue.main.async { MenuPanel.resizeToFit() }
+        DispatchQueue.main.async {
+            if ProcessInfo.processInfo.environment["HERDR_MENUBAR_HARNESS"] != nil {
+                HarnessWindow.active.map(MenuPanel.refit)
+            } else {
+                MenuPanel.resizeToFit()
+            }
+        }
     }
 
     // A ScrollView has no intrinsic height inside MenuBarExtra and collapses a

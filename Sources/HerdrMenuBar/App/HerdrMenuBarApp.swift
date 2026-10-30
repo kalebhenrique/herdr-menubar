@@ -26,6 +26,16 @@ struct HerdrMenuBarApp: App {
             notifier.requestAuthorization()
             monitor.start()
         }
+
+        // Debug harness: host the real MenuContent in a plain window so the
+        // panel resize can be exercised without clicking the status item.
+        if ProcessInfo.processInfo.environment["HERDR_MENUBAR_HARNESS"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                MainActor.assumeIsolated {
+                    HarnessWindow.show(monitor: monitor, settings: settings)
+                }
+            }
+        }
     }
 
     var body: some Scene {
@@ -48,6 +58,26 @@ struct HerdrMenuBarApp: App {
         iconAnimator.running = (status == .working || status == .blocked)
             && monitor.isConnected
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+}
+
+/// Debug window hosting the real MenuContent (HERDR_MENUBAR_HARNESS=1).
+@MainActor
+enum HarnessWindow {
+    static weak var active: NSWindow?
+
+    static func show(monitor: HerdrMonitor, settings: Settings) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 200, y: 500, width: 258, height: 120),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered, defer: false)
+        window.title = "Herdr harness"
+        window.contentView = NSHostingView(
+            rootView: MenuContent()
+                .environmentObject(monitor)
+                .environmentObject(settings))
+        window.makeKeyAndOrderFront(nil)
+        active = window
     }
 }
 
