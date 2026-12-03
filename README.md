@@ -30,7 +30,10 @@ An unofficial companion app, not affiliated with the Herdr project.
 
 Ask the agent you run in Herdr:
 
-> Read ~/.config/herdr-app/AGENTS.md, then clone https://github.com/kalebhenrique/herdr-menubar into a temporary folder, build and install it into /Applications, remove the temporary folder, and open the app.
+```text
+Install Herdr Menu Bar by following
+https://github.com/kalebhenrique/herdr-menubar/blob/main/INSTALL.md
+```
 
 Or build and install manually:
 
