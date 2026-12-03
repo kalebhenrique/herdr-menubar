@@ -1,7 +1,7 @@
 # Herdr Menu Bar
 
 A macOS menu bar app that shows the live state of every agent in your
-[Herdr](https://github.com/herdrdev/herdr) session. Click an agent to jump to its pane.
+[Herdr](https://herdr.dev) (`herdr-app`) window. Click an agent to jump to its pane.
 
 An unofficial companion app, not affiliated with the Herdr project.
 
@@ -15,8 +15,8 @@ An unofficial companion app, not affiliated with the Herdr project.
 - **Menu bar icon** that reflects the most urgent agent state: idle, working,
   waiting on you, or finished.
 - **Dropdown** listing every agent, grouped by workspace in Herdr's order.
-- **Click to jump**: focuses the agent's pane and brings its terminal to the
-  front.
+- **Click to jump**: focuses the agent's pane (or peeks a sub-agent) and brings
+  Herdr to the front.
 - **Notifications** when an agent needs you, with optional finish
   notifications, sound, and launch at login.
 
@@ -24,7 +24,7 @@ An unofficial companion app, not affiliated with the Herdr project.
 
 - macOS 14 or later
 - Swift 5.10+ (Xcode or the Command Line Tools)
-- A running Herdr session
+- A running `herdr-app` (Herdr) window
 
 ## Install
 
@@ -46,10 +46,10 @@ brew install terminal-notifier
 
 ## Terminal Integration (Auto-Start & Auto-Stop)
 
-If you don't want the app running continuously in the background, you can integrate it directly with the `herdr` CLI:
-- **`herdr`**: Starts Herdr Menu Bar in the background if it's not already running.
-- **`herdr server stop`**: Shuts down the Herdr server and closes Herdr Menu Bar automatically.
-- **Quit on server stop**: Inside the app's Settings (⚙️), you can also enable **Quit when Herdr stops** so the menu bar automatically closes whenever an active Herdr session ends.
+If you don't want the app running continuously in the background, you can integrate it directly with the `herdr-app` CLI:
+- **`herdr-app`**: Starts Herdr Menu Bar in the background if it's not already running.
+- **`herdr-app do app.quit`**: Quits Herdr and closes Herdr Menu Bar automatically.
+- **Quit on server stop**: Inside the app's Settings (⚙️), you can also enable **Quit when Herdr stops** so the menu bar automatically closes whenever Herdr closes.
 
 ### Option 1: From the Menu Bar App
 Open Settings (⚙️) in the menu bar dropdown and click **Add to ~/.zshrc** (or click **Copy shell wrapper**).
@@ -67,13 +67,13 @@ Run the setup command using the installed app or repository script:
 Add this shell function to your `~/.zshrc` (or `~/.bashrc`):
 
 ```bash
-herdr() {
-    if [[ "$1" == "server" && "$2" == "stop" ]]; then
-        command herdr "$@"
+herdr-app() {
+    if [[ "$1" == "do" && "$2" == "app.quit" ]]; then
+        command herdr-app "$@"
         osascript -e 'quit app id "io.github.aditya24sharma.herdr-menubar"' 2>/dev/null || true
     else
         open -b io.github.aditya24sharma.herdr-menubar --background 2>/dev/null || true
-        command herdr "$@"
+        command herdr-app "$@"
     fi
 }
 ```

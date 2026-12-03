@@ -43,21 +43,35 @@ final class ShellQuotingTests: XCTestCase {
     // MARK: - Jump command assembly
 
     func testJumpShellCommandQuotesPaneID() throws {
-        guard let herdr = Executables.locate("herdr") else {
-            throw XCTSkip("herdr is not installed; the command shape cannot be checked")
+        guard let herdrApp = Executables.locate("herdr-app") else {
+            throw XCTSkip("herdr-app is not installed; the command shape cannot be checked")
         }
 
         let command = try XCTUnwrap(
-            Notifier.jumpShellCommand(paneID: "w3Y:p12; touch /tmp/pwned", frontmost: nil)
+            Notifier.jumpShellCommand(paneID: "p12; touch /tmp/pwned", terminalID: "t12")
         )
 
-        XCTAssertTrue(command.hasPrefix("\(ShellQuoting.quoted(herdr)) agent focus '"))
-        XCTAssertTrue(command.contains("w3Y:p12; touch /tmp/pwned'"))
+        XCTAssertTrue(command.hasPrefix("\(ShellQuoting.quoted(herdrApp)) do pane.focus --pane '"))
+        XCTAssertTrue(command.contains("p12; touch /tmp/pwned'"))
+        XCTAssertTrue(command.contains("/usr/bin/open -b 'dev.herdr.app'"))
     }
 
-    func testJumpShellCommandReturnsNilWithoutHerdr() throws {
-        let command = Notifier.jumpShellCommand(paneID: "p1", frontmost: nil)
-        if Executables.locate("herdr") == nil {
+    func testJumpShellCommandFallsBackToTerminalPeekWithoutPaneID() throws {
+        guard let herdrApp = Executables.locate("herdr-app") else {
+            throw XCTSkip("herdr-app is not installed; the command shape cannot be checked")
+        }
+
+        let command = try XCTUnwrap(
+            Notifier.jumpShellCommand(paneID: nil, terminalID: "t18; id")
+        )
+
+        XCTAssertTrue(command.hasPrefix("\(ShellQuoting.quoted(herdrApp)) do terminal.peek --terminal '"))
+        XCTAssertTrue(command.contains("t18; id'"))
+    }
+
+    func testJumpShellCommandReturnsNilWithoutHerdrApp() throws {
+        let command = Notifier.jumpShellCommand(paneID: "p1", terminalID: "t1")
+        if Executables.locate("herdr-app") == nil {
             XCTAssertNil(command)
         } else {
             XCTAssertNotNil(command)

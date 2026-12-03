@@ -1,8 +1,6 @@
 import AppKit
 import Foundation
 
-/// Status arrives by push, but the set of panes is reconciled on a timer: Herdr's
-/// lifecycle subscriptions replay the whole event buffer, so they can't be treated as news.
 @MainActor
 final class HerdrMonitor: ObservableObject {
     @Published private(set) var agents: [Agent] = []
@@ -10,7 +8,7 @@ final class HerdrMonitor: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private var workspaces: [String: Workspace] = [:]
 
-    nonisolated private static let reconcileInterval: TimeInterval = 5
+    nonisolated private static let pollInterval: TimeInterval = 2
     nonisolated private static let initialBackoffSeconds: UInt32 = 1
     nonisolated private static let maxBackoffSeconds: UInt32 = 15
     nonisolated private static let threadStackSize = 512 * 1024
@@ -22,16 +20,8 @@ final class HerdrMonitor: ObservableObject {
     private var hasConnectedOnce = false
     private var autoQuitTask: Task<Void, Never>?
 
-    // Snapshot and status-change Tasks are handed to the main actor unstructured,
-    // so they can run out of order. The monitor thread stamps each hand-off with
-    // a sequence at initiation (only it writes this counter) and the apply sites
-    // drop anything stale: a snapshot requested before an event was read carries
-    // older state than that event even when its Task runs later. Without this,
-    // a late snapshot reverted a pushed status and the next reconcile
-    // re-announced the transition as a duplicate notification.
     nonisolated(unsafe) private var handoffSequence = 0
     private var lastAppliedSequence = 0
-    private var lastEventSequence: [String: Int] = [:]
 
     init(settings: Settings, notifier: Notifier) {
         self.settings = settings
@@ -40,7 +30,7 @@ final class HerdrMonitor: ObservableObject {
 
     func start() {
         guard monitorThread == nil else { return }
-        let thread = Thread { [weak self] in self?.runConnectionLoop() }
+        let thread = Thread { [weak self] in self?.runPollLoop() }
         thread.name = "herdr.monitor"
         thread.stackSize = Self.threadStackSize
         monitorThread = thread
@@ -61,17 +51,25 @@ final class HerdrMonitor: ObservableObject {
                 (workspaces[id] ?? Workspace(workspaceID: id, label: nil, number: nil),
                  agents.sorted(by: Self.ordering))
             }
-            .sorted { Self.tabStripOrdering($0.workspace, $1.workspace) }
+            .sorted { Self.spaceOrdering($0.workspace, $1.workspace) }
     }
 
-    // MARK: - Background connection
+    // MARK: - Background polling
 
-    nonisolated private func runConnectionLoop() {
+    nonisolated private func runPollLoop() {
         var backoff = Self.initialBackoffSeconds
         while true {
             do {
-                try streamUntilPaneSetChanges()
+                handoffSequence += 1
+                let sequence = handoffSequence
+                let snapshot = try client.snapshot()
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.markConnected()
+                    self.apply(snapshot, sequence: sequence)
+                }
                 backoff = Self.initialBackoffSeconds
+                Thread.sleep(forTimeInterval: Self.pollInterval)
             } catch {
                 reportDisconnected(error)
                 sleep(backoff)
@@ -80,52 +78,17 @@ final class HerdrMonitor: ObservableObject {
         }
     }
 
-    nonisolated private func streamUntilPaneSetChanges() throws {
-        let paneIDs = try resync()
-        let stream = try client.subscribeToStatusChanges(of: paneIDs)
-        Log.debug("subscribed over \(paneIDs.count) panes")
-        reportConnected()
-
-        var lastReconcile = Date()
-        while true {
-            if case .statusChange(let change) = try stream.next() {
-                handoffSequence += 1
-                let sequence = handoffSequence
-                Task { @MainActor [weak self] in self?.apply(change, sequence: sequence) }
-            }
-            // Checked every iteration, not only on timeout, so a busy stream can't starve it.
-            guard Date().timeIntervalSince(lastReconcile) >= Self.reconcileInterval else { continue }
-            lastReconcile = Date()
-            let current = try resync()
-            if Set(current) != Set(paneIDs) {
-                Log.debug("pane set changed (\(paneIDs.count) -> \(current.count)); resubscribing")
-                return
-            }
-        }
-    }
-
-    nonisolated private func resync() throws -> [String] {
-        handoffSequence += 1
-        let sequence = handoffSequence
-        let snapshot = try client.snapshot()
-        Task { @MainActor [weak self] in self?.apply(snapshot, sequence: sequence) }
-        return snapshot.paneIDs
-    }
-
-    nonisolated private func reportConnected() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.isConnected = true
-            self.lastError = nil
-            self.hasConnectedOnce = true
-            self.autoQuitTask?.cancel()
-            self.autoQuitTask = nil
-        }
+    private func markConnected() {
+        isConnected = true
+        lastError = nil
+        hasConnectedOnce = true
+        autoQuitTask?.cancel()
+        autoQuitTask = nil
     }
 
     nonisolated private func reportDisconnected(_ error: Error) {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        Log.debug("connection ended: \(message)")
+        Log.debug("herdr-app poll failed: \(message)")
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.isConnected = false
@@ -142,7 +105,7 @@ final class HerdrMonitor: ObservableObject {
         autoQuitTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled, let self, !self.isConnected, self.settings.quitOnServerStop else { return }
-            Log.debug("terminating app because Herdr server stopped")
+            Log.debug("terminating app because Herdr stopped")
             NSApplication.shared.terminate(nil)
         }
     }
@@ -156,50 +119,27 @@ final class HerdrMonitor: ObservableObject {
                               uniquingKeysWith: { _, latest in latest })
         if workspaces != byID { workspaces = byID }
         replaceAgents(snapshot.agents)
-        // Panes that vanished no longer need their last event sequence.
-        let live = Set(agents.map(\.paneID))
-        lastEventSequence = lastEventSequence.filter { live.contains($0.key) }
     }
 
     private func replaceAgents(_ incoming: [Agent]) {
         let sorted = incoming.sorted(by: Self.ordering)
-        // Republishing an identical list restarts the panel's animations, and
-        // reconcile runs every few seconds, so the dropdown would never settle.
+        // Republishing an identical list restarts the panel's animations.
         guard sorted != agents else { return }
 
-        // Decode dedupes pane ids; `uniquingKeysWith` keeps a malformed
-        // snapshot from crashing here anyway.
-        let previousStatuses = Dictionary(agents.map { ($0.paneID, $0.status) },
+        let previousStatuses = Dictionary(agents.map { ($0.terminalID, $0.status) },
                                           uniquingKeysWith: { _, latest in latest })
         agents = sorted
         Log.debug("agent list changed (\(sorted.count) agents)")
-        announceBlockedTransitions(since: previousStatuses)
+        announceTransitions(since: previousStatuses)
     }
 
-    /// A reconcile can reveal a transition no push event covered.
-    private func announceBlockedTransitions(since previousStatuses: [String: AgentStatus]) {
-        for agent in agents where agent.status == .blocked {
-            if let previous = previousStatuses[agent.paneID], previous != .blocked {
-                announce(agent, from: previous)
+    private func announceTransitions(since previousStatuses: [String: AgentStatus]) {
+        for agent in agents {
+            guard let previous = previousStatuses[agent.terminalID], previous != agent.status else {
+                continue
             }
+            announce(agent, from: previous)
         }
-    }
-
-    private func apply(_ change: StatusChange, sequence: Int) {
-        guard let index = agents.firstIndex(where: { $0.paneID == change.paneID }) else { return }
-        let previous = agents[index].status
-        guard change.status != previous else { return }
-        // Same-pane events are last-writer-wins; events for different panes
-        // all apply even when their Tasks reorder.
-        guard sequence > (lastEventSequence[change.paneID] ?? 0) else { return }
-        lastEventSequence[change.paneID] = sequence
-        lastAppliedSequence = max(lastAppliedSequence, sequence)
-        Log.debug("status \(change.paneID): \(previous.rawValue) -> \(change.status.rawValue)")
-        agents[index].status = change.status
-        if let title = change.title, !title.isEmpty { agents[index].title = title }
-        if let kind = change.displayAgent, !kind.isEmpty { agents[index].kind = kind }
-        announce(agents[index], from: previous)
-        agents.sort(by: Self.ordering)
     }
 
     private func announce(_ agent: Agent, from previous: AgentStatus) {
@@ -213,13 +153,11 @@ final class HerdrMonitor: ObservableObject {
     /// when an agent changes state; colour carries urgency instead.
     nonisolated private static func ordering(_ a: Agent, _ b: Agent) -> Bool {
         if a.workspaceID != b.workspaceID { return a.workspaceID < b.workspaceID }
-        if a.paneNumber != b.paneNumber {
-            return (a.paneNumber ?? .max) < (b.paneNumber ?? .max)
-        }
-        return a.paneID < b.paneID
+        if a.order != b.order { return a.order < b.order }
+        return a.terminalID < b.terminalID
     }
 
-    nonisolated private static func tabStripOrdering(_ a: Workspace, _ b: Workspace) -> Bool {
+    nonisolated private static func spaceOrdering(_ a: Workspace, _ b: Workspace) -> Bool {
         let left = a.number ?? .max
         let right = b.number ?? .max
         if left != right { return left < right }

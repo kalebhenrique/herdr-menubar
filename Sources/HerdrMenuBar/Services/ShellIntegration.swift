@@ -10,13 +10,13 @@ enum ShellIntegration {
     static var shellSnippet: String {
         """
         \(startCommentMarker)
-        herdr() {
-            if [[ "$1" == "server" && "$2" == "stop" ]]; then
-                command herdr "$@"
+        herdr-app() {
+            if [[ "$1" == "do" && "$2" == "app.quit" ]]; then
+                command herdr-app "$@"
                 osascript -e 'quit app id "\(bundleIdentifier)"' 2>/dev/null || true
             else
                 open -b \(bundleIdentifier) --background 2>/dev/null || true
-                command herdr "$@"
+                command herdr-app "$@"
             fi
         }
         \(endCommentMarker)
@@ -56,7 +56,7 @@ enum ShellIntegration {
               let content = try? String(contentsOf: url, encoding: .utf8) else {
             return false
         }
-        return content.contains(bundleIdentifier) && (content.contains("herdr()") || content.contains("alias herdr="))
+        return content.contains(bundleIdentifier) && (content.contains("herdr-app()") || content.contains("herdr()") || content.contains("alias herdr="))
     }
 
     @discardableResult
@@ -207,7 +207,7 @@ enum ShellIntegration {
 
             Options:
               --install           Install shell wrapper into configuration (~/.zshrc)
-                                  Starts the menu bar on `herdr` and stops it on `herdr server stop`.
+                                  Starts the menu bar on `herdr-app` and stops it on `herdr-app do app.quit`.
               --uninstall         Remove the integration from your shell configuration
               --print-snippet     Print the shell wrapper function
               --status            Check if the integration is currently installed

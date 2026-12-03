@@ -6,10 +6,10 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
     private static let jumpActionID = "HERDR_JUMP"
     private static let categoryID = "HERDR_AGENT"
     nonisolated private static let paneIDKey = "pane_id"
+    nonisolated private static let terminalIDKey = "terminal_id"
 
     // Serial, so notification order is preserved and the blocking
-    // `waitUntilExit` in launch is harmless. Keeps the process scan for the
-    // jump command off the main thread as well.
+    // `waitUntilExit` in launch is harmless.
     nonisolated private static let postQueue = DispatchQueue(label: "herdr-menubar.notify",
                                                              qos: .utility)
 
@@ -29,17 +29,16 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
     }
 
     // UNUserNotificationCenter refuses ad-hoc signed apps (the normal local build),
-    // so fall back to the same tools Herdr itself uses. That path spawns
-    // processes and scans the process table, so it runs off-main.
-    func notify(title: String, body: String, paneID: String, sound: Bool) {
+    // so fall back to terminal-notifier / AppleScript.
+    func notify(title: String, body: String, paneID: String?, terminalID: String, sound: Bool) {
         if isAuthorized {
-            postUserNotification(title: title, body: body, paneID: paneID, sound: sound)
+            postUserNotification(title: title, body: body, paneID: paneID,
+                                 terminalID: terminalID, sound: sound)
             return
         }
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         Self.postQueue.async {
             if !Self.postViaTerminalNotifier(title: title, body: body, paneID: paneID,
-                                             sound: sound, frontmost: frontmost) {
+                                             terminalID: terminalID, sound: sound) {
                 Log.debug("falling back to AppleScript notification")
                 Self.postViaAppleScript(title: title, body: body)
             }
@@ -55,28 +54,31 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
                                       intentIdentifiers: [], options: [])
     }
 
-    private func postUserNotification(title: String, body: String, paneID: String, sound: Bool) {
+    private func postUserNotification(title: String, body: String, paneID: String?,
+                                      terminalID: String, sound: Bool) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.categoryIdentifier = Self.categoryID
-        content.userInfo = [Self.paneIDKey: paneID]
+        var userInfo: [AnyHashable: Any] = [Self.terminalIDKey: terminalID]
+        if let paneID { userInfo[Self.paneIDKey] = paneID }
+        content.userInfo = userInfo
         if sound { content.sound = .default }
 
         let request = UNNotificationRequest(
-            identifier: "herdr-\(paneID)-\(UUID().uuidString)",
+            identifier: "herdr-\(terminalID)-\(UUID().uuidString)",
             content: content,
             trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
     nonisolated private static func postViaTerminalNotifier(
-        title: String, body: String, paneID: String, sound: Bool, frontmost: pid_t?
+        title: String, body: String, paneID: String?, terminalID: String, sound: Bool
     ) -> Bool {
         guard let tool = Executables.locate("terminal-notifier") else { return false }
 
         var arguments = ["-title", title, "-message", body.isEmpty ? " " : body]
-        if let command = jumpShellCommand(paneID: paneID, frontmost: frontmost) {
+        if let command = jumpShellCommand(paneID: paneID, terminalID: terminalID) {
             arguments += ["-execute", command]
         }
         if sound { arguments += ["-sound", "default"] }
@@ -93,14 +95,16 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
 
     // Internal so the test target can check the quoting of the assembled command.
     // Every interpolated value is single-quoted: terminal-notifier runs `-execute`
-    // through a shell, and the pane id comes from Herdr's JSON.
-    nonisolated static func jumpShellCommand(paneID: String, frontmost: pid_t?) -> String? {
-        guard let herdr = Executables.locate("herdr") else { return nil }
-        var command = "\(ShellQuoting.quoted(herdr)) agent focus \(ShellQuoting.quoted(paneID))"
-        if let bundleID = TerminalActivator.hostTerminalBundleID(frontmost: frontmost) {
-            command += "; /usr/bin/open -b \(ShellQuoting.quoted(bundleID))"
+    // through a shell, and the pane/terminal id comes from Herdr's JSON.
+    nonisolated static func jumpShellCommand(paneID: String?, terminalID: String) -> String? {
+        guard let herdrApp = Executables.locate("herdr-app") else { return nil }
+        let command: String
+        if let paneID, !paneID.isEmpty {
+            command = "\(ShellQuoting.quoted(herdrApp)) do pane.focus --pane \(ShellQuoting.quoted(paneID))"
+        } else {
+            command = "\(ShellQuoting.quoted(herdrApp)) do terminal.peek --terminal \(ShellQuoting.quoted(terminalID))"
         }
-        return command
+        return "\(command); /usr/bin/open -b \(ShellQuoting.quoted(TerminalActivator.herdrBundleID))"
     }
 
     // Cannot carry a click action, but still gets the message across.
@@ -137,9 +141,13 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let paneID = response.notification.request.content.userInfo[Self.paneIDKey] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let paneID = userInfo[Self.paneIDKey] as? String
+        let terminalID = userInfo[Self.terminalIDKey] as? String
         Task { @MainActor in
-            if let paneID { PaneNavigator.jump(to: paneID) }
+            if let terminalID {
+                PaneNavigator.jump(to: paneID, terminalID: terminalID)
+            }
             completionHandler()
         }
     }

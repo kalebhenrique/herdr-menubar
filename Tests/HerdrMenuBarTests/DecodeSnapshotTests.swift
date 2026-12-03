@@ -4,47 +4,107 @@ import XCTest
 final class DecodeSnapshotTests: XCTestCase {
     private typealias JSONObject = [String: Any]
 
-    func testDecodesAgentWithAllFields() throws {
+    func testDecodesHerdrAppSpacesAndAgents() throws {
         let json: JSONObject = [
-            "agents": [[
-                "pane_id": "w3Y:p12",
-                "workspace_id": "w3Y",
-                "agent": "claude",
-                "name": "refactor",
-                "agent_status": "working",
-                "terminal_title_stripped": "claude · refactor",
-                "foreground_cwd": "/tmp/work",
+            "spaces": [[
+                "id": "sp1",
+                "name": "herdr-menubar",
+                "folder": "/Users/kaleb/work",
+                "machine": NSNull(),
+                "active": true,
+                "tabs": [
+                    [
+                        "id": "tb1",
+                        "name": "1",
+                        "active": false,
+                        "settled": false,
+                        "terminals": [[
+                            "terminal": "t16",
+                            "pane": "p16",
+                            "status": NSNull(),
+                            "app": NSNull(),
+                            "name": NSNull(),
+                            "sub_agents": [],
+                        ]],
+                    ],
+                    [
+                        "id": "tb2",
+                        "name": "refactor",
+                        "active": true,
+                        "settled": false,
+                        "terminals": [[
+                            "terminal": "t17",
+                            "pane": "p17",
+                            "status": "working",
+                            "app": "claude-code",
+                            "name": "auth-fix",
+                            "sub_agents": [[
+                                "terminal": "t18",
+                                "pane": NSNull(),
+                                "status": "blocked",
+                                "app": "codex",
+                                "name": "sub",
+                                "sub_agents": [],
+                            ]],
+                        ]],
+                    ],
+                ],
             ]],
-            "workspaces": [["workspace_id": "w3Y", "label": "main", "number": 3]],
-            "panes": [["pane_id": "w3Y:p12"]],
+        ]
+
+        let snapshot = HerdrClient.decodeSnapshot(json, terminalCWDs: ["t17": "/Users/kaleb/work/herdr-menubar"])
+
+        XCTAssertEqual(snapshot.workspaces.count, 1)
+        XCTAssertEqual(snapshot.workspaces.first?.workspaceID, "sp1")
+        XCTAssertEqual(snapshot.workspaces.first?.displayName, "herdr-menubar")
+
+        XCTAssertEqual(snapshot.agents.count, 2)
+        let mainAgent = try XCTUnwrap(snapshot.agents.first)
+        XCTAssertEqual(mainAgent.terminalID, "t17")
+        XCTAssertEqual(mainAgent.paneID, "p17")
+        XCTAssertEqual(mainAgent.workspaceID, "sp1")
+        XCTAssertEqual(mainAgent.kind, "claude-code")
+        XCTAssertEqual(mainAgent.name, "auth-fix")
+        XCTAssertEqual(mainAgent.status, .working)
+        XCTAssertEqual(mainAgent.cwd, "/Users/kaleb/work/herdr-menubar")
+
+        let subAgent = snapshot.agents[1]
+        XCTAssertEqual(subAgent.terminalID, "t18")
+        XCTAssertNil(subAgent.paneID)
+        XCTAssertEqual(subAgent.status, .blocked)
+        XCTAssertEqual(subAgent.cwd, "/Users/kaleb/work")
+    }
+
+    func testSkipsNonAgentTerminalsAndDropsMissingTerminalID() {
+        let json: JSONObject = [
+            "spaces": [[
+                "id": "sp1",
+                "name": "work",
+                "tabs": [[
+                    "id": "tb1",
+                    "terminals": [
+                        ["terminal": "t1", "status": NSNull()],
+                        ["status": "working"],
+                    ],
+                ]],
+            ]],
         ]
 
         let snapshot = HerdrClient.decodeSnapshot(json)
 
-        XCTAssertEqual(snapshot.agents.count, 1)
-        let agent = try XCTUnwrap(snapshot.agents.first)
-        XCTAssertEqual(agent.paneID, "w3Y:p12")
-        XCTAssertEqual(agent.workspaceID, "w3Y")
-        XCTAssertEqual(agent.kind, "claude")
-        XCTAssertEqual(agent.name, "refactor")
-        XCTAssertEqual(agent.status, .working)
-        XCTAssertEqual(agent.title, "claude · refactor")
-        XCTAssertEqual(agent.cwd, "/tmp/work")
-        XCTAssertEqual(snapshot.workspaces.first?.workspaceID, "w3Y")
-        XCTAssertEqual(snapshot.paneIDs, ["w3Y:p12"])
-    }
-
-    func testDropsAgentWithoutPaneID() {
-        let json: JSONObject = ["agents": [["agent": "claude"]]]
-
-        let snapshot = HerdrClient.decodeSnapshot(json)
-
         XCTAssertTrue(snapshot.agents.isEmpty)
+        XCTAssertEqual(snapshot.workspaces.count, 1)
     }
 
     func testUnknownStatusMapsToUnknown() {
         let json: JSONObject = [
-            "agents": [["pane_id": "p1", "agent_status": "brand-new-status"]],
+            "spaces": [[
+                "id": "sp1",
+                "tabs": [[
+                    "id": "tb1",
+                    "terminals": [["terminal": "t1", "status": "brand-new-status"]],
+                ]],
+            ]],
         ]
 
         let snapshot = HerdrClient.decodeSnapshot(json)
@@ -52,56 +112,82 @@ final class DecodeSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.agents.first?.status, .unknown)
     }
 
+    func testRemoteMachinePrefixesWorkspaceDisplayName() {
+        let json: JSONObject = [
+            "spaces": [[
+                "id": "sp1",
+                "name": "api",
+                "machine": "vps",
+                "tabs": [],
+            ]],
+        ]
+
+        let snapshot = HerdrClient.decodeSnapshot(json)
+
+        XCTAssertEqual(snapshot.workspaces.first?.displayName, "vps: api")
+    }
+
     func testEmptyOrMissingSectionsDecodeToEmpty() {
         let snapshot = HerdrClient.decodeSnapshot([:])
 
         XCTAssertTrue(snapshot.agents.isEmpty)
         XCTAssertTrue(snapshot.workspaces.isEmpty)
-        XCTAssertTrue(snapshot.paneIDs.isEmpty)
     }
 
-    // MARK: - Duplicate pane ids
-
-    func testDuplicatePaneIDKeepsLastObservation() {
-        let json: JSONObject = [
-            "agents": [
-                ["pane_id": "p1", "agent_status": "working"],
-                ["pane_id": "p1", "agent_status": "blocked"],
+    func testDecodesTerminalCWDsFromHcLs() {
+        let hcJson: JSONObject = [
+            "terminals": [
+                ["address": "t17", "cwd": "/Users/kaleb/work/herdr-menubar"],
+                ["address": "t18", "cwd": ""],
             ],
         ]
 
-        let agents = HerdrClient.dedupeByPaneID(HerdrClient.decodeSnapshot(json).agents)
+        let cwds = HerdrClient.decodeTerminalCWDs(hcJson)
 
-        XCTAssertEqual(agents.map(\.paneID), ["p1"])
+        XCTAssertEqual(cwds, ["t17": "/Users/kaleb/work/herdr-menubar"])
+    }
+
+    // MARK: - Duplicate terminal ids
+
+    func testDuplicateTerminalIDKeepsLastObservation() {
+        let json: JSONObject = [
+            "spaces": [[
+                "id": "sp1",
+                "tabs": [[
+                    "id": "tb1",
+                    "terminals": [
+                        ["terminal": "t1", "status": "working"],
+                        ["terminal": "t1", "status": "blocked"],
+                    ],
+                ]],
+            ]],
+        ]
+
+        let agents = HerdrClient.decodeSnapshot(json).agents
+
+        XCTAssertEqual(agents.map(\.terminalID), ["t1"])
         XCTAssertEqual(agents.first?.status, .blocked)
     }
 
     func testDedupePreservesOrderOfDistinctAgents() {
         let json: JSONObject = [
-            "agents": [
-                ["pane_id": "p1", "agent_status": "working"],
-                ["pane_id": "p2", "agent_status": "done"],
-                ["pane_id": "p1", "agent_status": "blocked"],
-                ["pane_id": "p3", "agent_status": "idle"],
-            ],
+            "spaces": [[
+                "id": "sp1",
+                "tabs": [[
+                    "id": "tb1",
+                    "terminals": [
+                        ["terminal": "t1", "status": "working"],
+                        ["terminal": "t2", "status": "done"],
+                        ["terminal": "t1", "status": "blocked"],
+                        ["terminal": "t3", "status": "idle"],
+                    ],
+                ]],
+            ]],
         ]
 
-        let agents = HerdrClient.dedupeByPaneID(HerdrClient.decodeSnapshot(json).agents)
+        let agents = HerdrClient.decodeSnapshot(json).agents
 
-        XCTAssertEqual(agents.map(\.paneID), ["p2", "p1", "p3"])
+        XCTAssertEqual(agents.map(\.terminalID), ["t2", "t1", "t3"])
         XCTAssertEqual(agents.map(\.status), [.done, .blocked, .idle])
-    }
-
-    func testDedupeReturnsInputUnchangedWhenUnique() {
-        let json: JSONObject = [
-            "agents": [
-                ["pane_id": "p1", "agent_status": "working"],
-                ["pane_id": "p2", "agent_status": "done"],
-            ],
-        ]
-
-        let agents = HerdrClient.dedupeByPaneID(HerdrClient.decodeSnapshot(json).agents)
-
-        XCTAssertEqual(agents.map(\.paneID), ["p1", "p2"])
     }
 }

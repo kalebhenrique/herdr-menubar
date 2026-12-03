@@ -9,7 +9,8 @@ struct NotificationPolicy {
         guard let title = title(for: agent, from: previous) else { return }
         Log.debug("notifying: \(agent.displayName) \(agent.status.rawValue)")
         notifier.notify(title: title, body: workspaceName ?? agent.displayPath ?? "",
-                        paneID: agent.paneID, sound: settings.playSound)
+                        paneID: agent.paneID, terminalID: agent.terminalID,
+                        sound: settings.playSound)
     }
 
     private func title(for agent: Agent, from previous: AgentStatus) -> String? {

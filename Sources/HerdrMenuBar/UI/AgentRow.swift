@@ -46,10 +46,10 @@ struct AgentRow: View {
         }
     }
 
-    // Close the panel first so it is gone before the terminal comes forward.
+    // Close the panel first so it is gone before Herdr comes forward.
     private func jump() {
         dismiss()
         MenuPanel.close()
-        PaneNavigator.jump(to: agent.paneID)
+        PaneNavigator.jump(to: agent.paneID, terminalID: agent.terminalID)
     }
 }

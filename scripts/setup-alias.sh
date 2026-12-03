@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up the Herdr Menu Bar auto-start and auto-stop shell integration.
-# Whenever you run `herdr` in the terminal, Herdr Menu Bar will start automatically in the background.
-# Whenever you run `herdr server stop`, Herdr Menu Bar will close automatically.
+# Whenever you run `herdr-app` in the terminal, Herdr Menu Bar will start automatically in the background.
+# Whenever you run `herdr-app do app.quit`, Herdr Menu Bar will close automatically.
 
 set -euo pipefail
 
@@ -128,13 +128,13 @@ case "$ACTION" in
         cat <<EOF >> "$CONFIG_FILE"
 
 ${START_MARKER}
-herdr() {
-    if [[ "\$1" == "server" && "\$2" == "stop" ]]; then
-        command herdr "\$@"
+herdr-app() {
+    if [[ "\$1" == "do" && "\$2" == "app.quit" ]]; then
+        command herdr-app "\$@"
         osascript -e 'quit app id "${BUNDLE_ID}"' 2>/dev/null || true
     else
         open -b ${BUNDLE_ID} --background 2>/dev/null || true
-        command herdr "\$@"
+        command herdr-app "\$@"
     fi
 }
 ${END_MARKER}
