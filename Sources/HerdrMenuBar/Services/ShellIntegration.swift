@@ -162,7 +162,9 @@ enum ShellIntegration {
         switch arg {
         case "--install-alias", "--install", "install-alias", "setup":
             do {
+                try HerdrAutoLaunch.install()
                 let targetURL = try install()
+                print("Successfully installed Herdr auto-launch agent at \(HerdrAutoLaunch.plistURL.path)")
                 print("Successfully installed Herdr terminal integration in \(targetURL.path)")
                 print("\nAdded integration:")
                 print(shellSnippet)
@@ -176,8 +178,9 @@ enum ShellIntegration {
 
         case "--uninstall-alias", "--uninstall", "uninstall-alias":
             do {
+                try HerdrAutoLaunch.uninstall()
                 let targetURL = try uninstall()
-                print("Successfully removed Herdr integration from \(targetURL.path)")
+                print("Successfully removed Herdr auto-launch agent and integration from \(targetURL.path)")
                 return true
             } catch {
                 fputs("Error removing integration: \(error.localizedDescription)\n", stderr)

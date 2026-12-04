@@ -34,8 +34,9 @@ If `terminal-notifier` is not installed and the user wants clickable notificatio
 brew install terminal-notifier
 ```
 
-## 5. Launch the app
+## 5. Launch the app and enable auto-open with Herdr
 
 ```bash
+"/Applications/Herdr Menu Bar.app/Contents/MacOS/HerdrMenuBar" --install
 open "/Applications/Herdr Menu Bar.app"
 ```

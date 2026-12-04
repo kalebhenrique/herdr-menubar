@@ -28,6 +28,9 @@ struct SettingsPanel: View {
             Toggle("Launch at login", isOn: Binding(
                 get: { settings.launchAtLogin },
                 set: { settings.launchAtLogin = $0 }))
+            Toggle("Open automatically with Herdr", isOn: Binding(
+                get: { settings.isAutoLaunchInstalled },
+                set: { settings.setAutoLaunchInstalled($0) }))
             Toggle("Quit when Herdr stops", isOn: $settings.quitOnServerStop)
 
             Divider()

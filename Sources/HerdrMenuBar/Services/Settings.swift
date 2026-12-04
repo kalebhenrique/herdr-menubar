@@ -29,6 +29,7 @@ final class Settings: ObservableObject {
         }
     }
 
+    @Published private(set) var isAutoLaunchInstalled: Bool = HerdrAutoLaunch.isInstalled
     @Published private(set) var isAliasInstalled: Bool = ShellIntegration.isInstalled()
 
     var shellConfigFilename: String {
@@ -36,7 +37,21 @@ final class Settings: ObservableObject {
     }
 
     func refreshAliasStatus() {
+        isAutoLaunchInstalled = HerdrAutoLaunch.isInstalled
         isAliasInstalled = ShellIntegration.isInstalled()
+    }
+
+    func setAutoLaunchInstalled(_ enabled: Bool) {
+        do {
+            if enabled {
+                try HerdrAutoLaunch.install()
+            } else {
+                try HerdrAutoLaunch.uninstall()
+            }
+            refreshAliasStatus()
+        } catch {
+            Log.error("failed to update auto-launch: \(error.localizedDescription)")
+        }
     }
 
     func installShellAlias() {
